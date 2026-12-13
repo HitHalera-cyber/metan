@@ -106,7 +106,8 @@ def _run_series(params, name, values, result, progress, cancel):
     def one(idx, val):
         try:
             p = with_value(params, name, val)
-            r = Solver(p, cancel=cancel, track_history=False).run()
+            r = Solver(p, cancel=cancel, track_history=False,
+                       format_field_output=False).run()
             return idx, result(r), None
         except Cancelled:
             raise
@@ -159,7 +160,7 @@ def optimize(params, names, bounds, alpha, max_evals=60, tol=0.02,
             d[n] = float(val)
         try:
             r = Solver(Params.from_dict(d), cancel=cancel,
-                       track_history=False).run()
+                       track_history=False, format_field_output=False).run()
             v = r.variants[0]
             val = -1.0 if v.diverged or not np.isfinite(v.fkomp) else v.fkomp
             err = "расходимость" if v.diverged else None

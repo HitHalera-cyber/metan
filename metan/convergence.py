@@ -151,7 +151,7 @@ def reynolds(params, iters=100):
         q.validate()
     except Exception:
         q = dataclasses.replace(params, NVARM=1, NMAX=iters, STOP_TOL=0)
-    res = Solver(q, track_history=False).run()
+    res = Solver(q, track_history=False, format_field_output=False).run()
     return reynolds_of(res.variants[0], q)
 
 

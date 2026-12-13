@@ -45,7 +45,7 @@ def run(params=None, progress=None, cancel=None):
         d.update(params)
         p = Params.from_dict(d)
     res = Solver(p, progress=progress, cancel=cancel,
-                 track_history=False).run()
+                 track_history=False, format_field_output=False).run()
     out = dict(program="Metan", version=__version__,
                model="стационарный; горение - мгновенная, турбулентность - алгебраическая",
                params=p.to_dict(), elapsed_s=_num(res.elapsed),

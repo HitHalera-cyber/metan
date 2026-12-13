@@ -96,17 +96,20 @@ class Solver:
 
     progress(nvar, nvarm, niter, nmax) вызывается во время итераций;
     cancel() -> True прерывает расчёт (исключение Cancelled).
+    format_field_output=False пропускает подготовку строк shi20.dat
+    для вызовов, которым нужны только численные результаты.
     """
 
     def __init__(self, params=None, progress=None, cancel=None,
                  progress_every=10, track_history=True, snapshot_every=0,
-                 keep_partial=False, resume=None):
+                 keep_partial=False, resume=None, *, format_field_output=True):
         self.p = (params or Params()).validate().resolved()
         self.progress = progress
         self.cancel = cancel
         self.progress_every = progress_every
         self.track_history = track_history
         self.snapshot_every = snapshot_every
+        self.format_field_output = format_field_output
         # keep_partial: при остановке вернуть поля на текущей итерации, а не
         # исключение Cancelled; resume: VariantResult, с полей которого
         # продолжить (один вариант, та же сетка) ещё NMAX итераций
@@ -769,7 +772,8 @@ class Solver:
             out.append(" ************* KOEF Fkomp (OK) =" + fmt_f(fk, 8, 5)
                        + "***********")
 
-        self._print1(res.text20)
+        if self.format_field_output:
+            self._print1(res.text20)
 
         FIOP = A[1, JA, NF] - A[1, JZ1, NF] + 0.013833 * (A[1, JZ, NF] - A[1, 1, NF])
         FIOS = A[IC2, JA2, NF] - A[IC2, JA1, NF] + 0.986167 * \
@@ -884,8 +888,9 @@ class Solver:
         out.append("0" + " " * 5 + "".join(fmt_i(k, 2) + " " * 9
                                             for k in range(2, 7))
                    + "X1(I)" + " " * 6 + "X2(J)")
-        for J in range(1, self.JN + 1):
-            for I in range(1, self.IN + 1):
-                out.append("  " + "".join(fmt_e(A[I, J, k], 11, 3)
-                                          for k in range(1, 5))
-                           + fmt_e(X1[I], 11, 3) + fmt_e(X2[J], 11, 3))
+        xs = [fmt_e(x, 11, 3) for x in X1[1:self.IN + 1]]
+        for j in range(1, self.JN + 1):
+            y = fmt_e(X2[j], 11, 3)
+            for i, x in enumerate(xs, start=1):
+                out.append("  " + "".join(fmt_e(A[i, j, k], 11, 3)
+                                          for k in range(1, 5)) + x + y)
