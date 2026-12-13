@@ -19,6 +19,7 @@ VersionInfoDescription=Установщик Metan - расчёт горения 
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\Metan
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DefaultGroupName=Metan
 OutputDir=..\dist

@@ -1,11 +1,16 @@
 """Страницы рабочей области."""
 
+from collections import OrderedDict
 import dataclasses
+import time
 import tkinter as tk
 from tkinter import filedialog
 
 import customtkinter as ctk
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from PIL import Image, ImageTk
 
 from .. import analysis, plotting
 from ..kernels import NF, NT
@@ -323,6 +328,7 @@ class ConvergencePage(Page):
 # ======================================================================
 class AnimationPage(Page):
     title = "Анимация"
+    CACHE_BYTES = 64 * 1024 * 1024
 
     def __init__(self, master, app, first_row=0):
         super().__init__(master, app)
@@ -339,18 +345,29 @@ class AnimationPage(Page):
         button(tb, "Сохранить GIF", self.save_gif, width=130).pack(side="right")
         tb2 = self.toolbar(first_row + 1)
         self.slider = ctk.CTkSlider(tb2, from_=0, to=1, number_of_steps=1,
-                                    command=lambda _v: self.refresh(),
+                                    command=self._seek,
                                     button_color=c("accent"),
                                     button_hover_color=c("accent_hover"),
                                     progress_color=c("accent"), fg_color=c("line"))
         self.slider.pack(side="left", fill="x", expand=True)
         self.frame_lbl = label(tb2, "", 12, mono=True, width=250)
         self.frame_lbl.pack(side="right")
-        self.plot = Plot(self, app, toolbar=False)
-        self.plot.grid(row=first_row + 2, column=0, sticky="nsew")
+        self.viewport = tk.Frame(self, borderwidth=0)
+        self.viewport.grid(row=first_row + 2, column=0, sticky="nsew")
+        self.image = tk.Label(self.viewport, borderwidth=0, wraplength=500)
+        self.image.place(relx=0.5, rely=0.5, anchor="center")
+        self.figure = Figure(dpi=96)
+        self.canvas = FigureCanvasAgg(self.figure)
+        self._images = OrderedDict()
+        self._image_key = None
+        self._displayed_image = None
+        self._refresh_job = None
+        self.viewport.bind("<Configure>", lambda _e: self._schedule_refresh(100))
+        self.bind("<Unmap>", lambda _e: self.pause())
         self.grid_rowconfigure(first_row + 2, weight=1)
         self.playing = False
         self.vrange = None
+        self.limits = None
         self._last_source = None
         self._timer = None
 
@@ -373,13 +390,18 @@ class AnimationPage(Page):
         source = self.frame_source()
         k = FIELD_ORDER[FIELD_NAMES.index(self.qty.get())]
         vals = []
+        xmax = rmax = 0.0
         for i in range(self.frame_count(source)):
             v, fields, _, _ = self.frame(source, i)
             if v is not None:
+                outline = plotting.outline(v, 1000.0)
+                xmax = max(xmax, max(x for x, _ in outline))
+                rmax = max(rmax, max(r for _, r in outline))
                 Z = fields[1:v.grid["IN"] + 1, 1:v.grid["JN"] + 1, k].T
                 z = Z[~plotting.node_mask(v) & np.isfinite(Z)]
                 if z.size:
                     vals.append(z)
+        self.limits = (xmax, 1.12 * rmax) if xmax and rmax else None
         self.vrange = None
         if vals:
             lo, hi = np.percentile(np.concatenate(vals), [0.5, 99.5])
@@ -390,7 +412,7 @@ class AnimationPage(Page):
                 self.vrange = (float(lo), float(hi))
         self.refresh()
 
-    def _draw_frame(self, fig, frame, k, style, mode, vrange):
+    def _draw_frame(self, fig, frame, k, style, mode, vrange, limits):
         v, fields, caption, error = frame
         fig.clear()
         ax = fig.add_subplot(111)
@@ -406,21 +428,42 @@ class AnimationPage(Page):
                       vrange=vrange, label=VAR_NAMES[k], labels=style == "lines",
                       colorbar_cb=lambda m, lab: fig.colorbar(
                           m, ax=ax, label=lab, shrink=0.85))
+        if limits is not None:
+            xmax, rmax = limits
+            ax.set_xlim(0, xmax)
+            ax.set_ylim(-rmax, rmax)
         ax.set_title("%s, α = %.2f — %s" %
                      (VAR_NAMES[k], v.values["ALFA"], caption), fontsize=11)
 
+    def _seek(self, _value):
+        if self.playing:
+            self.pause()
+        self._schedule_refresh(25)
+
+    def _schedule_refresh(self, delay):
+        if self._refresh_job is None:
+            self._refresh_job = self.after(delay, self.refresh)
+
     def refresh(self):
+        if self._refresh_job is not None:
+            self.after_cancel(self._refresh_job)
+            self._refresh_job = None
         source = self.frame_source()
         count = self.frame_count(source)
         if not count:
             self._last_source = None
             self.pause()
-            self.plot.message(self.empty_message())
+            self._images.clear()
+            self._displayed_image = None
+            self.viewport.configure(bg=self.colors()["card"])
+            self.image.configure(image="", text=self.empty_message(),
+                                 bg=self.colors()["card"], fg=self.colors()["fg"])
             self.frame_lbl.configure(text="")
             return
         if self._last_source is not source:
             self.pause()
             self._last_source = source
+            self._images.clear()
             self.slider.configure(to=max(1, count - 1),
                                   number_of_steps=max(1, count - 1))
             self.slider.set(self.initial_frame(count))
@@ -430,9 +473,31 @@ class AnimationPage(Page):
         frame = self.frame(source, index)
         self.frame_lbl.configure(text=frame[2])
         k = FIELD_ORDER[FIELD_NAMES.index(self.qty.get())]
-        self._draw_frame(self.plot.fig, frame, k, self.field_style,
-                         self.app.mode, self.vrange)
-        self.plot.show()
+        width, height = self.viewport.winfo_width() - 12, self.viewport.winfo_height() - 12
+        if width < 100 or height < 100:
+            return
+        mode, style = self.app.mode, self.field_style
+        key = (width, height, k, mode, style, self.vrange)
+        if key != self._image_key:
+            self._images.clear()
+            self._image_key = key
+            self.viewport.configure(bg=self.colors()["card"])
+        if index not in self._images:
+            self.figure.set_size_inches(width / self.figure.dpi, height / self.figure.dpi)
+            self._draw_frame(self.figure, frame, k, style, mode, self.vrange, self.limits)
+            plotting.style(self.figure, mode)
+            self.figure.subplots_adjust(left=0.11, right=0.94, bottom=0.15, top=0.87)
+            self.canvas.draw()
+            rendered = Image.frombuffer("RGBA", self.canvas.get_width_height(),
+                                        self.canvas.buffer_rgba(), "raw", "RGBA", 0, 1)
+            photo = ImageTk.PhotoImage(rendered, master=self.image)
+            max_frames = max(1, self.CACHE_BYTES // (width * height * 4))
+            while len(self._images) >= max_frames:
+                self._images.popitem(last=False)
+            self._images[index] = photo
+        self._images.move_to_end(index)
+        self._displayed_image = self._images[index]
+        self.image.configure(image=self._displayed_image, text="")
 
     def initial_frame(self, count):
         return count - 1
@@ -447,7 +512,7 @@ class AnimationPage(Page):
     def toggle(self):
         if self.playing:
             self.pause()
-        elif self.frame_count(self.frame_source()):
+        elif self.frame_count(self.frame_source()) > 1:
             self.playing = True
             self.play_btn.configure(text="❚❚  Пауза")
             self._tick()
@@ -458,11 +523,13 @@ class AnimationPage(Page):
         if not count or not self.winfo_ismapped():
             self.pause()
             return
+        start = time.monotonic()
         self.slider.set((int(round(self.slider.get())) + 1) % count)
         self.refresh()
         if self.playing:
             fps = int(self.fps.get().split()[0])
-            self._timer = self.after(int(1000 / fps), self._tick)
+            delay = int(1000 * (1 / fps - (time.monotonic() - start)))
+            self._timer = self.after(max(8, delay), self._tick)
 
     def save_gif(self):
         source = self.frame_source()
@@ -474,18 +541,19 @@ class AnimationPage(Page):
         if not path:
             return
         k = FIELD_ORDER[FIELD_NAMES.index(self.qty.get())]
+        self.pause()
+        limits = self.limits
         vrange, mode, style = self.vrange, self.app.mode, self.field_style
         fps = int(self.fps.get().split()[0])
 
         def job(progress, cancel):
             from matplotlib.animation import PillowWriter
-            from matplotlib.figure import Figure
             fig = Figure(figsize=(8, 4.2), dpi=100)
             writer = PillowWriter(fps=fps)
             with writer.saving(fig, path, dpi=100):
                 for n in range(count):
                     self._draw_frame(fig, self.frame(source, n), k, style, mode,
-                                     vrange)
+                                     vrange, limits)
                     plotting.style(fig, mode)
                     fig.tight_layout()
                     writer.grab_frame()
