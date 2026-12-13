@@ -737,10 +737,7 @@ def _crash_log():
     return fh
 
 
-def main(mode=None):
-    import threading
-    from . import config
-    from .splash import run_splash
+def main(mode=None, cfg=None):
     _crash_log()
     main_thread_gc()
     # Стек потоков расчёта: в Windows по умолчанию 1 МБ, а компиляция ядра
@@ -749,7 +746,5 @@ def main(mode=None):
         threading.stack_size(64 * 1024 * 1024)
     except (ValueError, RuntimeError):
         pass
-    cfg = config.load()
-    run_splash("city", mode=mode or cfg.get("mode", "light"))
     App(mode, cfg).mainloop()
     return 0

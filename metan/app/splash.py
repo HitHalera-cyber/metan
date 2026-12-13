@@ -1,7 +1,6 @@
 """Анимированная пиксельная заставка при запуске.
 
-Пока она показывается, в фоне загружаются библиотеки и компилируется
-вычислительное ядро (поэтому первый расчёт потом идёт без задержки).
+Пока она показывается, загружаются библиотеки и интерфейс.
 
 Четыре истории (выбор: Меню → Заставка при запуске):
   rocket  - «Старт ракеты»: отсчёт, зажигание, взлёт, выход в космос;
@@ -12,7 +11,6 @@
 
 import math
 import random
-import gc
 import os
 import threading
 import time
@@ -501,23 +499,16 @@ def render_gif(key, path, scale=3, fps=FPS, mode="dark"):
 
 
 # --- окно заставки -------------------------------------------------------
-def _warmup(status):
-    """Загрузка библиотек и компиляция ядра (идёт в фоне за заставкой)."""
+def _load_interface(status):
+    """Импорт интерфейса без пробных расчётов."""
     import importlib
+
     status("Загрузка библиотек…")
-    for mod in ("numpy", "matplotlib", "matplotlib.figure"):
+    for mod in ("numpy", "matplotlib.figure"):
         importlib.import_module(mod)
-    status("Подготовка вычислительного ядра (numba)…")
-    from ..params import Params
-    from ..solver import Solver
-    Solver(Params(NVARM=1, NMAX=2, NPRINT=1), track_history=False).run()
-    # Таблица равновесной температуры - тоже
-    # заранее, а не при первом выборе модели в фоновом потоке
-    Solver(Params(NVARM=1, NMAX=4, NPRINT=1, TMODEL=2),
-           track_history=False).run()
+    status("Загрузка интерфейса…")
+    importlib.import_module(".main", __package__)
     status("Запуск интерфейса…")
-    for mod in ("customtkinter", "metan.app.main"):
-        importlib.import_module(mod)
 
 
 def _show(key, mode, min_time, max_time, poll):
@@ -577,7 +568,7 @@ def _show(key, mode, min_time, max_time, poll):
         lab.configure(image=holder["img"])
         msg, step, done = poll()
         status.set(msg)
-        k = min(1.0, step / 4 + 0.05 * (t % 1))
+        k = 1.0 if done else min(1.0, step / 3 + 0.05 * (t % 1))
         bar.coords(fill, 0, 0, int((w - 40) * k), 4)
         if (done and (t >= min_time or state["skip"])) or t > max_time:
             root.destroy()
@@ -602,8 +593,7 @@ def _show(key, mode, min_time, max_time, poll):
 
 def _splash_child(key, mode, min_time, max_time, q, done):
     """Процесс заставки: свой интерпретатор Python, поэтому анимация не
-    ждёт загрузку библиотек и компиляцию ядра в основном процессе (они
-    держат глобальную блокировку интерпретатора GIL)."""
+    ждёт завершения импорта библиотек в основном процессе."""
     import queue
     st = {"msg": "Запуск…", "step": 0}
 
@@ -620,13 +610,13 @@ def _splash_child(key, mode, min_time, max_time, q, done):
     _show(key, mode, min_time, max_time, poll)
 
 
-def run_splash(key="city", min_time=4.0, max_time=180, mode="dark"):
+def run_splash(key="city", min_time=0.65, max_time=180, mode="dark"):
     """Показать заставку, пока идёт подготовка (в основном процессе).
     Заставка - в отдельном процессе; если его запустить не удалось - в
     этом же процессе, а подготовка - в фоновом потоке."""
     if key not in STORIES:
         try:
-            _warmup(lambda s: None)
+            _load_interface(lambda s: None)
         except Exception:
             pass
         return
@@ -643,7 +633,7 @@ def run_splash(key="city", min_time=4.0, max_time=180, mode="dark"):
         proc = None
     if proc is not None:
         try:
-            _warmup(q.put)
+            _load_interface(q.put)
         except Exception:
             pass
         done.set()
@@ -662,7 +652,7 @@ def run_splash(key="city", min_time=4.0, max_time=180, mode="dark"):
 
     def work():
         try:
-            _warmup(set_status)
+            _load_interface(set_status)
         except Exception:
             pass
         st["done"] = True
