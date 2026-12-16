@@ -62,3 +62,20 @@ def test_results_structure(res64):
     v = res64.variants[0]
     assert v.fkomp_kind == "OK" and abs(v.fkomp - 0.98333) < 1e-5
     assert not any(x.diverged for x in res64.variants)
+
+
+def test_skip_field_output_preserves_results():
+    p = Params(NMAX=60, NVARM=2)
+    normal = Solver(p, snapshot_every=10).run()
+    numeric = Solver(p, snapshot_every=10, format_field_output=False).run()
+    assert numeric.text20 == []
+    assert numeric.text10 == normal.text10
+    for actual, expected in zip(numeric.variants, normal.variants, strict=True):
+        assert actual.A.tobytes() == expected.A.tobytes()
+        assert actual.fkomp == expected.fkomp
+        assert actual.NITER == expected.NITER
+        for key in expected.history:
+            assert actual.history[key].tobytes() == expected.history[key].tobytes()
+        for (i, a), (j, b) in zip(actual.snapshots, expected.snapshots, strict=True):
+            assert i == j
+            assert a.tobytes() == b.tobytes()
