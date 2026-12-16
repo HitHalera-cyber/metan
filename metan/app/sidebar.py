@@ -75,7 +75,6 @@ class Sidebar(ctk.CTkFrame):
                 if name == "ALFA":
                     r = self._multi_alpha(body, r)
                 if name == "JN":
-                    self._pe_gen = 0
                     r = self._iters_block(body, r)
                     r = self._re_block(body, r)
             if key == "mode":
@@ -290,6 +289,8 @@ class Sidebar(ctk.CTkFrame):
         self.meta["_nreq"] = self.IT_HELP
         self._est = None
         self._node_cost = None
+        self._estimate_running = False
+        self._pending_estimate = None
         return r + 1
 
     RE_HELP = dict(
@@ -417,18 +418,26 @@ class Sidebar(ctk.CTkFrame):
         self.it_note.configure(text=txt)
 
     def _estimate_iters(self, prm):
-        """Оценка Nуст в фоне (спектральный радиус, доли секунды)."""
-        import threading
-        self._pe_gen += 1
-        gen = self._pe_gen
+        """Считать одну оценку за раз, сохраняя самые свежие параметры."""
         self.it_val.configure(text="…", text_color=c("muted"))
         self.re_val.configure(text="…", text_color=c("muted"))
+        if self._estimate_running:
+            self._pending_estimate = prm
+            return
+        self._run_estimate(prm)
+
+    def _run_estimate(self, prm):
+        import threading
+        import time
+
+        from .. import convergence
+        from ..solver import Solver
+
+        self._estimate_running = True
+        node_cost = self._node_cost
+        result = []
 
         def work():
-            import time as _t
-            from .. import convergence
-            from ..params import Params as _P
-            from ..solver import Solver as _S
             try:
                 est = convergence.estimate(prm)
             except Exception:
@@ -437,27 +446,32 @@ class Sidebar(ctk.CTkFrame):
                 re = convergence.reynolds(prm)
             except Exception:
                 re = float("nan")
-            if self._node_cost is None:
-                # скорость этого компьютера: секунд на узел·итерацию
+            cost = node_cost
+            if cost is None:
+                # Скорость этого компьютера в секундах на узел и итерацию.
                 try:
-                    t0 = _t.perf_counter()
-                    _S(_P(NMAX=300, STOP_TOL=0), track_history=False).run()
-                    self._node_cost = (_t.perf_counter() - t0) / (300 * 46 * 22)
+                    t0 = time.perf_counter()
+                    Solver(Params(NMAX=300, STOP_TOL=0), track_history=False,
+                           format_field_output=False).run()
+                    cost = (time.perf_counter() - t0) / (300 * 46 * 22)
                 except Exception:
                     pass
-            box.append((est, re))
-
-        # Tk нельзя трогать из фонового потока: результат забирает таймер
-        box = []
+            result.append((est, re, cost))
 
         def check():
-            if gen != self._pe_gen:
-                return
-            if box:
-                self.show_iters(box[0][0])
-                self.show_reynolds(box[0][1])
-            else:
+            if not result:
                 self.after(60, check)
+                return
+            self._estimate_running = False
+            est, re, self._node_cost = result[0]
+            pending = self._pending_estimate
+            self._pending_estimate = None
+            if pending is not None and pending != prm:
+                self._run_estimate(pending)
+                return
+            self.show_iters(est)
+            self.show_reynolds(re)
+
         threading.Thread(target=work, daemon=True).start()
         self.after(60, check)
 

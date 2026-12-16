@@ -1,6 +1,6 @@
 """Анимированная пиксельная заставка при запуске.
 
-Пока она показывается, загружаются библиотеки и интерфейс.
+Пока она показывается, загружается интерфейс и готовится ядро расчёта.
 
 Четыре истории (выбор: Меню → Заставка при запуске):
   rocket  - «Старт ракеты»: отсчёт, зажигание, взлёт, выход в космос;
@@ -499,8 +499,8 @@ def render_gif(key, path, scale=3, fps=FPS, mode="dark"):
 
 
 # --- окно заставки -------------------------------------------------------
-def _load_interface(status):
-    """Импорт интерфейса без пробных расчётов."""
+def _prepare_app(status):
+    """Загрузить интерфейс и подготовить ядро до открытия главного окна."""
     import importlib
 
     status("Загрузка библиотек…")
@@ -508,6 +508,12 @@ def _load_interface(status):
         importlib.import_module(mod)
     status("Загрузка интерфейса…")
     importlib.import_module(".main", __package__)
+    status("Подготовка вычислительного ядра…")
+    from ..params import Params
+    from ..solver import Solver
+
+    # Две итерации вызывают и решатель, и ядро проверки сходимости.
+    Solver(Params(NMAX=2, NPRINT=1), format_field_output=False).run()
     status("Запуск интерфейса…")
 
 
@@ -568,7 +574,7 @@ def _show(key, mode, min_time, max_time, poll):
         lab.configure(image=holder["img"])
         msg, step, done = poll()
         status.set(msg)
-        k = 1.0 if done else min(1.0, step / 3 + 0.05 * (t % 1))
+        k = 1.0 if done else min(1.0, step / 4 + 0.05 * (t % 1))
         bar.coords(fill, 0, 0, int((w - 40) * k), 4)
         if (done and (t >= min_time or state["skip"])) or t > max_time:
             root.destroy()
@@ -593,7 +599,7 @@ def _show(key, mode, min_time, max_time, poll):
 
 def _splash_child(key, mode, min_time, max_time, q, done):
     """Процесс заставки: свой интерпретатор Python, поэтому анимация не
-    ждёт завершения импорта библиотек в основном процессе."""
+    ждёт импорта библиотек и компиляции ядра в основном процессе."""
     import queue
     st = {"msg": "Запуск…", "step": 0}
 
@@ -616,7 +622,7 @@ def run_splash(key="city", min_time=0.65, max_time=180, mode="dark"):
     этом же процессе, а подготовка - в фоновом потоке."""
     if key not in STORIES:
         try:
-            _load_interface(lambda s: None)
+            _prepare_app(lambda s: None)
         except Exception:
             pass
         return
@@ -633,7 +639,7 @@ def run_splash(key="city", min_time=0.65, max_time=180, mode="dark"):
         proc = None
     if proc is not None:
         try:
-            _load_interface(q.put)
+            _prepare_app(q.put)
         except Exception:
             pass
         done.set()
@@ -652,7 +658,7 @@ def run_splash(key="city", min_time=0.65, max_time=180, mode="dark"):
 
     def work():
         try:
-            _load_interface(set_status)
+            _prepare_app(set_status)
         except Exception:
             pass
         st["done"] = True

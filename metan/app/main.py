@@ -740,11 +740,5 @@ def _crash_log():
 def main(mode=None, cfg=None):
     _crash_log()
     main_thread_gc()
-    # Стек потоков расчёта: в Windows по умолчанию 1 МБ, а компиляция ядра
-    # numba (LLVM) в фоновом потоке бывает глубокой
-    try:
-        threading.stack_size(64 * 1024 * 1024)
-    except (ValueError, RuntimeError):
-        pass
     App(mode, cfg).mainloop()
     return 0

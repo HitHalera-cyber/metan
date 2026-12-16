@@ -83,3 +83,49 @@ def test_geometry_animation_reuses_frames(monkeypatch):
         assert not page.playing
     finally:
         app.destroy()
+
+
+def test_sidebar_estimates_latest_parameters(monkeypatch):
+    from threading import Event
+
+    from metan import Params, convergence
+    from metan.app.main import App
+
+    started = Event()
+    release = Event()
+    estimates = []
+
+    def estimate(params):
+        estimates.append(params.ALFA)
+        if params.ALFA == 0.8:
+            started.set()
+            assert release.wait(5)
+        return None
+
+    monkeypatch.setattr(convergence, "estimate", estimate)
+    monkeypatch.setattr(convergence, "reynolds", lambda _params: 42.0)
+    app = App("light")
+    try:
+        sidebar = app.sidebar
+        if sidebar._preview_job is not None:
+            sidebar.after_cancel(sidebar._preview_job)
+            sidebar._preview_job = None
+        sidebar._node_cost = 1e-8
+        shown = []
+        monkeypatch.setattr(sidebar, "show_reynolds", shown.append)
+
+        sidebar._estimate_iters(Params(ALFA=0.8))
+        assert started.wait(5)
+        sidebar._estimate_iters(Params(ALFA=0.9))
+        sidebar._estimate_iters(Params(ALFA=1.1))
+        release.set()
+
+        deadline = time.monotonic() + 5
+        while not shown and time.monotonic() < deadline:
+            app.update()
+            time.sleep(0.01)
+        assert estimates == [0.8, 1.1]
+        assert shown == [42.0]
+    finally:
+        release.set()
+        app.destroy()
